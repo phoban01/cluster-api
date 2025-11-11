@@ -105,7 +105,7 @@ providers = {
     },
     "docker": {
         "context": "test/infrastructure/docker",  # NOTE: this should be kept in sync with corresponding setting in tilt-prepare
-        "image": "gcr.io/k8s-staging-cluster-api/capd-manager",
+        "image": "ghcr.io/phoban01/cluster-api/capd-manager-arm64",
         "live_reload_deps": [
             "main.go",
             "../../go.mod",
@@ -172,18 +172,18 @@ def load_provider_tilt_files():
 
 tilt_helper_dockerfile_header = """
 # Tilt image
-FROM golang:1.24.10 as tilt-helper
+FROM golang:1.24.10-bookworm as tilt-helper
 # Install delve. Note this should be kept in step with the Go release minor version.
 RUN go install github.com/go-delve/delve/cmd/dlv@v1.24
 # Support live reloading with Tilt
-RUN wget --output-document /restart.sh --quiet https://raw.githubusercontent.com/tilt-dev/rerun-process-wrapper/master/restart.sh  && \
-    wget --output-document /start.sh --quiet https://raw.githubusercontent.com/tilt-dev/rerun-process-wrapper/master/start.sh && \
+RUN curl -fsSLk -o /restart.sh https://raw.githubusercontent.com/tilt-dev/rerun-process-wrapper/master/restart.sh  && \
+    curl -fsSLk -o /start.sh https://raw.githubusercontent.com/tilt-dev/rerun-process-wrapper/master/start.sh && \
     chmod +x /start.sh && chmod +x /restart.sh && chmod +x /go/bin/dlv && \
     touch /process.txt && chmod 0777 /process.txt `# pre-create PID file to allow even non-root users to run the image`
 """
 
 tilt_dockerfile_header = """
-FROM golang:1.24.10 as tilt
+FROM golang:1.24.10-bookworm as tilt
 WORKDIR /
 COPY --from=tilt-helper /process.txt .
 COPY --from=tilt-helper /start.sh .

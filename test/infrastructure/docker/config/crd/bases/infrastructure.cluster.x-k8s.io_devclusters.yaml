@@ -398,6 +398,12 @@ spec:
                                 type: string
                             type: object
                             x-kubernetes-map-type: atomic
+                          enabled:
+                            default: true
+                            description: |-
+                              Enabled indicates whether to enable the load balancer for the cluster.
+                              If not set, the load balancer will be enabled by default.
+                            type: boolean
                           imageRepository:
                             description: |-
                               ImageRepository sets the container registry to pull the haproxy image from.

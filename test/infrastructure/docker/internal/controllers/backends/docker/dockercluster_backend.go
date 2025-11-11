@@ -56,6 +56,30 @@ func (r *ClusterBackEndReconciler) ReconcileNormal(ctx context.Context, cluster 
 	// In the case of Docker, failure domains don't mean much so we simply copy the Spec into the Status.
 	dockerCluster.Status.FailureDomains = dockerCluster.Spec.Backend.Docker.FailureDomains
 
+	// Reconcile the external load balancer if enabled
+	if ptr.Deref(dockerCluster.Spec.Backend.Docker.LoadBalancer.Enabled, true) {
+		if err := r.reconcileLoadBalancer(ctx, cluster, dockerCluster); err != nil {
+			return ctrl.Result{}, err
+		}
+	} else {
+		v1beta1conditions.MarkTrue(dockerCluster, infrav1.LoadBalancerAvailableV1Beta1Condition)
+		conditions.Set(dockerCluster, metav1.Condition{
+			Type:    infrav1.DevClusterDockerLoadBalancerAvailableCondition,
+			Status:  metav1.ConditionTrue,
+			Reason:  infrav1.DevClusterDockerLoadBalancerAvailableReason,
+			Message: "Load balancer disabled",
+		})
+	}
+
+	// Mark the dockerCluster ready
+	dockerCluster.Status.Initialization.Provisioned = ptr.To(true)
+
+	return ctrl.Result{}, nil
+}
+
+// reconcileLoadBalancer manages the lifecycle of the external load balancer for the cluster.
+// It creates a docker container to host the load balancer and configures the control plane endpoint.
+func (r *ClusterBackEndReconciler) reconcileLoadBalancer(ctx context.Context, cluster *clusterv1.Cluster, dockerCluster *infrav1.DevCluster) error {
 	// Create a helper for managing a docker container hosting the loadbalancer.
 	externalLoadBalancer, err := docker.NewLoadBalancer(ctx, cluster,
 		dockerCluster.Spec.Backend.Docker.LoadBalancer.ImageRepository,
@@ -69,7 +93,7 @@ func (r *ClusterBackEndReconciler) ReconcileNormal(ctx context.Context, cluster 
 			Reason:  infrav1.DevClusterDockerLoadBalancerNotAvailableReason,
 			Message: fmt.Sprintf("Failed to create helper for managing the externalLoadBalancer: %v", err),
 		})
-		return ctrl.Result{}, errors.Wrapf(err, "failed to create helper for managing the externalLoadBalancer")
+		return errors.Wrapf(err, "failed to create helper for managing the externalLoadBalancer")
 	}
 
 	// Create the docker container hosting the load balancer.
@@ -81,7 +105,7 @@ func (r *ClusterBackEndReconciler) ReconcileNormal(ctx context.Context, cluster 
 			Reason:  infrav1.DevClusterDockerLoadBalancerNotAvailableReason,
 			Message: fmt.Sprintf("Failed to create load balancer: %v", err),
 		})
-		return ctrl.Result{}, errors.Wrap(err, "failed to create load balancer")
+		return errors.Wrap(err, "failed to create load balancer")
 	}
 
 	// Set APIEndpoints with the load balancer IP so the Cluster API Cluster Controller can pull it
@@ -94,7 +118,7 @@ func (r *ClusterBackEndReconciler) ReconcileNormal(ctx context.Context, cluster 
 			Reason:  infrav1.DevClusterDockerLoadBalancerNotAvailableReason,
 			Message: fmt.Sprintf("Failed to get ip for the load balancer: %v", err),
 		})
-		return ctrl.Result{}, errors.Wrap(err, "failed to get ip for the load balancer")
+		return errors.Wrap(err, "failed to get ip for the load balancer")
 	}
 
 	if dockerCluster.Spec.ControlPlaneEndpoint.Host == "" {
@@ -103,8 +127,7 @@ func (r *ClusterBackEndReconciler) ReconcileNormal(ctx context.Context, cluster 
 		dockerCluster.Spec.ControlPlaneEndpoint.Host = lbIP
 	}
 
-	// Mark the dockerCluster ready
-	dockerCluster.Status.Initialization.Provisioned = ptr.To(true)
+	// Mark the load balancer as available
 	v1beta1conditions.MarkTrue(dockerCluster, infrav1.LoadBalancerAvailableV1Beta1Condition)
 	conditions.Set(dockerCluster, metav1.Condition{
 		Type:   infrav1.DevClusterDockerLoadBalancerAvailableCondition,
@@ -112,7 +135,7 @@ func (r *ClusterBackEndReconciler) ReconcileNormal(ctx context.Context, cluster 
 		Reason: infrav1.DevClusterDockerLoadBalancerAvailableReason,
 	})
 
-	return ctrl.Result{}, nil
+	return nil
 }
 
 // ReconcileDelete handle docker backend for delete DevMachines.
@@ -121,38 +144,41 @@ func (r *ClusterBackEndReconciler) ReconcileDelete(ctx context.Context, cluster 
 		return ctrl.Result{}, errors.New("DockerBackendReconciler can't be called for DevClusters without a Docker backend")
 	}
 
-	// Create a helper for managing a docker container hosting the loadbalancer.
-	externalLoadBalancer, err := docker.NewLoadBalancer(ctx, cluster,
-		dockerCluster.Spec.Backend.Docker.LoadBalancer.ImageRepository,
-		dockerCluster.Spec.Backend.Docker.LoadBalancer.ImageTag,
-		strconv.Itoa(int(dockerCluster.Spec.ControlPlaneEndpoint.Port)))
-	if err != nil {
-		v1beta1conditions.MarkFalse(dockerCluster, infrav1.LoadBalancerAvailableV1Beta1Condition, infrav1.LoadBalancerProvisioningFailedV1Beta1Reason, clusterv1.ConditionSeverityWarning, "%s", err.Error())
-		conditions.Set(dockerCluster, metav1.Condition{
-			Type:    infrav1.DevClusterDockerLoadBalancerAvailableCondition,
-			Status:  metav1.ConditionFalse,
-			Reason:  infrav1.DevClusterDockerLoadBalancerNotAvailableReason,
-			Message: fmt.Sprintf("Failed to create helper for managing the externalLoadBalancer: %v", err),
-		})
+	// Only delete the load balancer if it was enabled
+	if ptr.Deref(dockerCluster.Spec.Backend.Docker.LoadBalancer.Enabled, true) {
+		// Create a helper for managing a docker container hosting the loadbalancer.
+		externalLoadBalancer, err := docker.NewLoadBalancer(ctx, cluster,
+			dockerCluster.Spec.Backend.Docker.LoadBalancer.ImageRepository,
+			dockerCluster.Spec.Backend.Docker.LoadBalancer.ImageTag,
+			strconv.Itoa(int(dockerCluster.Spec.ControlPlaneEndpoint.Port)))
+		if err != nil {
+			v1beta1conditions.MarkFalse(dockerCluster, infrav1.LoadBalancerAvailableV1Beta1Condition, infrav1.LoadBalancerProvisioningFailedV1Beta1Reason, clusterv1.ConditionSeverityWarning, "%s", err.Error())
+			conditions.Set(dockerCluster, metav1.Condition{
+				Type:    infrav1.DevClusterDockerLoadBalancerAvailableCondition,
+				Status:  metav1.ConditionFalse,
+				Reason:  infrav1.DevClusterDockerLoadBalancerNotAvailableReason,
+				Message: fmt.Sprintf("Failed to create helper for managing the externalLoadBalancer: %v", err),
+			})
 
-		return ctrl.Result{}, errors.Wrapf(err, "failed to create helper for managing the externalLoadBalancer")
-	}
+			return ctrl.Result{}, errors.Wrapf(err, "failed to create helper for managing the externalLoadBalancer")
+		}
 
-	// Set the LoadBalancerAvailableCondition reporting delete is started, and requeue in order to make
-	// this visible to the users.
-	if conditions.GetReason(dockerCluster, infrav1.DevClusterDockerLoadBalancerAvailableCondition) != infrav1.DevClusterDockerLoadBalancerDeletingReason {
-		v1beta1conditions.MarkFalse(dockerCluster, infrav1.LoadBalancerAvailableV1Beta1Condition, clusterv1.DeletingV1Beta1Reason, clusterv1.ConditionSeverityInfo, "")
-		conditions.Set(dockerCluster, metav1.Condition{
-			Type:   infrav1.DevClusterDockerLoadBalancerAvailableCondition,
-			Status: metav1.ConditionFalse,
-			Reason: infrav1.DevClusterDockerLoadBalancerDeletingReason,
-		})
-		return ctrl.Result{RequeueAfter: 1 * time.Second}, nil
-	}
+		// Set the LoadBalancerAvailableCondition reporting delete is started, and requeue in order to make
+		// this visible to the users.
+		if conditions.GetReason(dockerCluster, infrav1.DevClusterDockerLoadBalancerAvailableCondition) != infrav1.DevClusterDockerLoadBalancerDeletingReason {
+			v1beta1conditions.MarkFalse(dockerCluster, infrav1.LoadBalancerAvailableV1Beta1Condition, clusterv1.DeletingV1Beta1Reason, clusterv1.ConditionSeverityInfo, "")
+			conditions.Set(dockerCluster, metav1.Condition{
+				Type:   infrav1.DevClusterDockerLoadBalancerAvailableCondition,
+				Status: metav1.ConditionFalse,
+				Reason: infrav1.DevClusterDockerLoadBalancerDeletingReason,
+			})
+			return ctrl.Result{RequeueAfter: 1 * time.Second}, nil
+		}
 
-	// Delete the docker container hosting the load balancer
-	if err := externalLoadBalancer.Delete(ctx); err != nil {
-		return ctrl.Result{}, errors.Wrap(err, "failed to delete load balancer")
+		// Delete the docker container hosting the load balancer
+		if err := externalLoadBalancer.Delete(ctx); err != nil {
+			return ctrl.Result{}, errors.Wrap(err, "failed to delete load balancer")
+		}
 	}
 
 	// Cluster is deleted so remove the finalizer.

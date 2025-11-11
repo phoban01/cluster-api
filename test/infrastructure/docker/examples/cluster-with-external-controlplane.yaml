@@ -1,0 +1,93 @@
+# Example: Using Docker provider with an external/hosted control plane
+# This example demonstrates how to use CAPD for worker nodes only, with a hosted control plane provider
+# (e.g., Kamaji, vcluster, etc.) that manages the API server externally.
+#
+# In this scenario:
+# - The load balancer is disabled (loadBalancer.enabled: false)
+# - The controlPlaneEndpoint.host is provided by the external control plane provider
+# - Docker provider only manages worker nodes
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  name: my-cluster
+  namespace: default
+spec:
+  clusterNetwork:
+    services:
+      cidrBlocks: ["10.96.0.0/12"]
+    pods:
+      cidrBlocks: ["192.168.0.0/16"]
+    serviceDomain: cluster.local
+  # Note: In a real scenario, controlPlaneRef would point to a hosted control plane provider
+  # like Kamaji's KamajiControlPlane instead of KubeadmControlPlane
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: DockerCluster
+    name: my-cluster
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: DockerCluster
+metadata:
+  name: my-cluster
+  namespace: default
+spec:
+  # Disable the load balancer since the control plane is hosted externally
+  loadBalancer:
+    enabled: false
+  # The controlPlaneEndpoint should be provided by your hosted control plane provider
+  # Example values shown below - replace with actual endpoint from your provider
+  controlPlaneEndpoint:
+    host: "10.0.0.100"  # Replace with actual control plane endpoint
+    port: 6443
+---
+# Worker node machine deployment
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDeployment
+metadata:
+  name: worker-md-0
+  namespace: default
+spec:
+  clusterName: my-cluster
+  replicas: 2
+  selector:
+    matchLabels:
+      cluster.x-k8s.io/cluster-name: my-cluster
+  template:
+    spec:
+      version: v1.34.0
+      clusterName: my-cluster
+      bootstrap:
+        configRef:
+          apiGroup: bootstrap.cluster.x-k8s.io
+          kind: KubeadmConfigTemplate
+          name: worker
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: DockerMachineTemplate
+        name: worker
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: DockerMachineTemplate
+metadata:
+  name: worker
+  namespace: default
+spec:
+  template:
+    spec:
+      extraMounts:
+      - containerPath: "/var/run/docker.sock"
+        hostPath: "/var/run/docker.sock"
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KubeadmConfigTemplate
+metadata:
+  name: worker
+  namespace: default
+spec:
+  template:
+    spec:
+      joinConfiguration:
+        nodeRegistration:
+          kubeletExtraArgs:
+            - name: "eviction-hard"
+              value: "nodefs.available<0%,nodefs.inodesFree<0%,imagefs.available<0%"

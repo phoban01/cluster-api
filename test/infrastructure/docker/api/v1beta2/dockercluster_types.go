@@ -69,6 +69,12 @@ type DockerLoadBalancer struct {
 	// node is added or removed. The template will also support the JoinHostPort function to join the host and port of the backend server.
 	// +optional
 	CustomHAProxyConfigTemplateRef *corev1.LocalObjectReference `json:"customHAProxyConfigTemplateRef,omitempty"`
+
+	// +optional
+	// Enabled indicates whether to enable the load balancer for the cluster.
+	// If not set, the load balancer will be enabled by default.
+	// +kubebuilder:default=true
+	Enabled *bool `json:"enabled,omitempty"`
 }
 
 // ImageMeta allows customizing the image used for components that are not
