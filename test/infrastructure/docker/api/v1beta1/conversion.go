@@ -715,3 +715,20 @@ func (dst *DockerMachinePoolTemplate) ConvertFrom(srcRaw conversion.Hub) error {
 func Convert_v1beta2_DockerMachinePoolStatus_To_v1beta1_DockerMachinePoolStatus(in *infrav1.DockerMachinePoolStatus, out *DockerMachinePoolStatus, s apiconversion.Scope) error {
 	return autoConvert_v1beta2_DockerMachinePoolStatus_To_v1beta1_DockerMachinePoolStatus(in, out, s)
 }
+
+// Convert_v1beta1_DockerLoadBalancer_To_v1beta2_DockerLoadBalancer converts v1beta1 DockerLoadBalancer to v1beta2.
+func Convert_v1beta1_DockerLoadBalancer_To_v1beta2_DockerLoadBalancer(in *DockerLoadBalancer, out *infrav1.DockerLoadBalancer, s apiconversion.Scope) error {
+	if err := autoConvert_v1beta1_DockerLoadBalancer_To_v1beta2_DockerLoadBalancer(in, out, s); err != nil {
+		return err
+	}
+	// Set Enabled to true by default for backward compatibility.
+	// In v1beta1, if a DockerLoadBalancer was configured, it was implicitly enabled.
+	out.Enabled = ptr.To(true)
+	return nil
+}
+
+// Convert_v1beta2_DockerLoadBalancer_To_v1beta1_DockerLoadBalancer converts v1beta2 DockerLoadBalancer to v1beta1.
+func Convert_v1beta2_DockerLoadBalancer_To_v1beta1_DockerLoadBalancer(in *infrav1.DockerLoadBalancer, out *DockerLoadBalancer, s apiconversion.Scope) error {
+	// The Enabled field is dropped when converting to v1beta1 as it doesn't exist in that version.
+	return autoConvert_v1beta2_DockerLoadBalancer_To_v1beta1_DockerLoadBalancer(in, out, s)
+}
